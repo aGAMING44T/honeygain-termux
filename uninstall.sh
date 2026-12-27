@@ -4,6 +4,11 @@ set -euo pipefail
 ROOTFS="${HONEYGAIN_ROOTFS:-$HOME/projects/honeygain-termux/rootfs}"
 INSTALL_BIN="${HONEYGAIN_BIN_DIR:-$HOME/.local/bin}/honeygain"
 
+if [[ -e "$ROOTFS" && ! -e "$ROOTFS/app/honeygain" ]]; then
+  echo "Error: $ROOTFS is not a Honeygain rootfs, so it will not be deleted." >&2
+  exit 1
+fi
+
 echo "This will remove:"
 echo "  - $INSTALL_BIN"
 echo "  - $ROOTFS"

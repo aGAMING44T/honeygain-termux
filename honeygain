@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOTFS="${HONEYGAIN_ROOTFS:-$HOME/projects/honeygain-termux/rootfs}"
+DEFAULT_ROOTFS="$HOME/projects/honeygain-termux/rootfs"
+ROOTFS="${HONEYGAIN_ROOTFS:-$DEFAULT_ROOTFS}"
 PROOT_BIN="$(command -v proot || true)"
 TMP_BASE="${TMPDIR:-${PREFIX:-/data/data/com.termux/files/usr}/tmp}"
 

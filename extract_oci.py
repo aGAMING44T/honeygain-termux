@@ -31,7 +31,7 @@ MANIFEST_ACCEPT = (
 
 def fetch_json(url, headers=None):
     req = urllib.request.Request(url, headers=headers or {})
-    with urllib.request.urlopen(req) as resp:
+    with urllib.request.urlopen(req, timeout=60) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -48,10 +48,33 @@ def norm_rel(name):
 
 
 def safe_join(rootfs, rel):
-    full = os.path.abspath(os.path.join(rootfs, rel))
-    if full != rootfs and not full.startswith(rootfs + os.sep):
+    """Join rel to rootfs, resolving parent symlinks as if rootfs were "/"."""
+    parts = [p for p in rel.split("/") if p not in ("", ".")]
+    if ".." in parts:
         raise RuntimeError(f"Unsafe path in layer archive: {rel}")
-    return full
+    if not parts:
+        return rootfs
+    cur, todo, hops = rootfs, parts[:-1], 0
+    while todo:
+        part = todo.pop(0)
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if cur != rootfs:
+                cur = os.path.dirname(cur)
+            continue
+        nxt = os.path.join(cur, part)
+        if os.path.islink(nxt):
+            hops += 1
+            if hops > 40:
+                raise RuntimeError(f"Symlink loop in layer archive: {rel}")
+            target = os.readlink(nxt)
+            if target.startswith("/"):
+                cur = rootfs
+            todo = target.split("/") + todo
+        else:
+            cur = nxt
+    return os.path.join(cur, parts[-1])
 
 
 def remove_any(path):
@@ -78,7 +101,7 @@ def download_blob(repo, digest, token, dest):
     url = f"https://registry-1.docker.io/v2/{repo}/blobs/{digest}"
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
     h = hashlib.sha256()
-    with urllib.request.urlopen(req) as resp, open(dest, "wb") as out:
+    with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as out:
         while True:
             chunk = resp.read(1 << 20)
             if not chunk:
@@ -97,7 +120,7 @@ def extract_layer(tar_path, rootfs):
     dir_modes = []
     hardlinks = []
 
-    with tarfile.open(tar_path, "r:gz") as tf:
+    with tarfile.open(tar_path, "r:*") as tf:
         members = tf.getmembers()
 
         # Process OCI whiteouts before extracting entries from this layer.
@@ -203,6 +226,8 @@ def main():
                 f"No linux/{args.arch} manifest found for {args.repo}:{args.tag}. "
                 f"Available: {', '.join(available)}"
             )
+        # 32-bit ARM images can list several variants; prefer v7.
+        matches.sort(key=lambda m: m["platform"].get("variant") != "v7")
         digest = matches[0]["digest"]
         print(f"Selected linux/{args.arch} manifest: {digest}")
         manifest = fetch_json(

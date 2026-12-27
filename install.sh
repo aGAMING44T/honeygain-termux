@@ -24,11 +24,9 @@ fi
 
 # Check required tools
 MISSING=()
-for cmd in proot python3; do
-  if ! command -v "$cmd" >/dev/null 2>&1; then
-    MISSING+=("$cmd")
-  fi
-done
+command -v proot >/dev/null 2>&1 || MISSING+=("proot")
+# The Termux package is "python" (it provides the python3 command)
+command -v python3 >/dev/null 2>&1 || MISSING+=("python")
 
 if (( ${#MISSING[@]} > 0 )); then
   echo "Missing required Termux packages: ${MISSING[*]}"
@@ -47,11 +45,19 @@ if (( ${#MISSING[@]} > 0 )); then
   fi
 fi
 
+# Never overwrite a folder that isn't a previous Honeygain install
+ROOTFS="${ROOTFS%/}"
+if [[ -e "$ROOTFS" && ! -e "$ROOTFS/app/honeygain" ]]; then
+  echo "Error: $ROOTFS exists but is not a Honeygain rootfs. Choose another path." >&2
+  exit 1
+fi
+NEW_ROOTFS="$ROOTFS.new"
+
 # Use Termux TMPDIR (never /tmp)
 TMP_BASE="${TMPDIR:-${PREFIX:-/data/data/com.termux/files/usr}/tmp}"
 mkdir -p "$TMP_BASE"
 DL_DIR="$(mktemp -d "$TMP_BASE/honeygain-oci.XXXXXX")"
-trap 'rm -rf "$DL_DIR"' EXIT
+trap 'rm -rf "$DL_DIR" "$NEW_ROOTFS"' EXIT
 
 echo "Installing honeygain/honeygain:${TAG} (linux/${ARCH})"
 echo "  Rootfs:   $ROOTFS"
@@ -62,27 +68,37 @@ python3 "$SCRIPT_DIR/extract_oci.py" \
   --repo "honeygain/honeygain" \
   --tag "$TAG" \
   --arch "$ARCH" \
-  --rootfs "$ROOTFS" \
+  --rootfs "$NEW_ROOTFS" \
   --cache-dir "$DL_DIR"
 
 # Ensure minimal runtime files exist inside the rootfs
-mkdir -p "$ROOTFS/dev" "$ROOTFS/proc" "$ROOTFS/sys" "$ROOTFS/tmp" "$ROOTFS/etc" "$ROOTFS/app"
-chmod 1777 "$ROOTFS/tmp"
-chmod +x "$ROOTFS/app/honeygain"
+mkdir -p "$NEW_ROOTFS/dev" "$NEW_ROOTFS/proc" "$NEW_ROOTFS/sys" "$NEW_ROOTFS/tmp" "$NEW_ROOTFS/etc" "$NEW_ROOTFS/app"
+chmod 1777 "$NEW_ROOTFS/tmp"
+chmod +x "$NEW_ROOTFS/app/honeygain"
 
-cat > "$ROOTFS/etc/resolv.conf" <<'EOF'
+cat > "$NEW_ROOTFS/etc/resolv.conf" <<'EOF'
 nameserver 1.1.1.1
 nameserver 8.8.8.8
 EOF
 
-cat > "$ROOTFS/etc/hosts" <<'EOF'
+cat > "$NEW_ROOTFS/etc/hosts" <<'EOF'
 127.0.0.1 localhost
 ::1 localhost
 EOF
 
+# Swap in the new rootfs only after it was built successfully
+[[ -x "$NEW_ROOTFS/app/honeygain" ]]
+rm -rf "$ROOTFS"
+mv "$NEW_ROOTFS" "$ROOTFS"
+ROOTFS="$(cd "$ROOTFS" && pwd)"
+
 # Install launcher script
 mkdir -p "$INSTALL_BIN_DIR"
 cp "$SCRIPT_DIR/honeygain" "$INSTALL_BIN_DIR/honeygain"
+# Remember a custom rootfs location in the launcher
+printf -v QUOTED '%q' "$ROOTFS"
+LINE="DEFAULT_ROOTFS=$QUOTED" awk '/^DEFAULT_ROOTFS=/ {print ENVIRON["LINE"]; next} {print}' \
+  "$SCRIPT_DIR/honeygain" > "$INSTALL_BIN_DIR/honeygain"
 chmod +x "$INSTALL_BIN_DIR/honeygain"
 
 echo ""
