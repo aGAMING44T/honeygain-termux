@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOTFS="${HONEYGAIN_ROOTFS:-$HOME/projects/honeygain-termux/rootfs}"
+PROOT_BIN="$(command -v proot || true)"
+TMP_BASE="${TMPDIR:-${PREFIX:-/data/data/com.termux/files/usr}/tmp}"
+
+if [[ -z "$PROOT_BIN" ]]; then
+  echo "Error: proot not found. Install it with: pkg install proot" >&2
+  exit 1
+fi
+
+if [[ ! -x "$ROOTFS/app/honeygain" ]]; then
+  echo "Error: Honeygain rootfs not found at $ROOTFS" >&2
+  echo "Run ./install.sh first (or set HONEYGAIN_ROOTFS)." >&2
+  exit 1
+fi
+
+mkdir -p "$TMP_BASE"
+
+exec env -i \
+  PROOT_TMP_DIR="$TMP_BASE" \
+  HOME=/app \
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+  LD_LIBRARY_PATH=/usr/lib \
+  TERM="${TERM:-xterm}" \
+  "$PROOT_BIN" \
+    --link2symlink \
+    -0 \
+    -r "$ROOTFS" \
+    -b /dev \
+    -b /proc \
+    -b /sys \
+    -w /app \
+    ./honeygain "$@"
